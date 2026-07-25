@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: instagram-transcript-ai
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    envVars:
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: APP_ACCESS_PASSWORD
+        sync: false
+      - key: YTDLP_COOKIES_FILE
+        value: /etc/secrets/cookies.txt
