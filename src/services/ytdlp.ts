@@ -1,16 +1,21 @@
 import { spawn } from "child_process";
 import { existsSync } from "fs";
-import { readdir } from "fs/promises";
+import { copyFile, readdir } from "fs/promises";
 import { join } from "path";
 import { DownloadFailedError, PrivateOrUnavailableError } from "@/utils/errors";
 
 const PYTHON_CMD = process.env.PYTHON_CMD ?? "python";
 const YTDLP_MODULE_ARGS = ["-m", "yt_dlp"];
 
-function getAuthArgs(): string[] {
+async function getAuthArgs(workDir: string): Promise<string[]> {
   const cookiesFile = process.env.YTDLP_COOKIES_FILE;
   if (cookiesFile) {
-    return ["--cookies", cookiesFile];
+    // yt-dlp rewrites the cookies file after use (e.g. refreshed csrftoken).
+    // Secret-file mounts (e.g. Render's /etc/secrets) are read-only, so copy
+    // to a writable location first or the whole process crashes on exit.
+    const writableCookiesPath = join(workDir, "cookies.txt");
+    await copyFile(cookiesFile, writableCookiesPath);
+    return ["--cookies", writableCookiesPath];
   }
 
   const cookiesFromBrowser = process.env.YTDLP_COOKIES_FROM_BROWSER;
@@ -38,7 +43,7 @@ function runProcess(
 
 export async function downloadVideo(url: string, workDir: string): Promise<string> {
   const outputTemplate = join(workDir, "video.%(ext)s");
-  const authArgs = getAuthArgs();
+  const authArgs = await getAuthArgs(workDir);
 
   const cookiesFile = process.env.YTDLP_COOKIES_FILE;
   console.error(
