@@ -1,4 +1,5 @@
 import { spawn } from "child_process";
+import { existsSync } from "fs";
 import { readdir } from "fs/promises";
 import { join } from "path";
 import { DownloadFailedError, PrivateOrUnavailableError } from "@/utils/errors";
@@ -37,12 +38,18 @@ function runProcess(
 
 export async function downloadVideo(url: string, workDir: string): Promise<string> {
   const outputTemplate = join(workDir, "video.%(ext)s");
+  const authArgs = getAuthArgs();
+
+  const cookiesFile = process.env.YTDLP_COOKIES_FILE;
+  console.error(
+    `[ytdlp] starting download. authMode=${authArgs[0] ?? "none"} cookiesFile=${cookiesFile ?? "unset"} cookiesFileExists=${cookiesFile ? existsSync(cookiesFile) : "n/a"}`
+  );
 
   const { code, stderr } = await runProcess(PYTHON_CMD, [
     ...YTDLP_MODULE_ARGS,
     "--no-playlist",
     "--no-warnings",
-    ...getAuthArgs(),
+    ...authArgs,
     "-f",
     "mp4/best",
     "-o",
@@ -51,6 +58,7 @@ export async function downloadVideo(url: string, workDir: string): Promise<strin
   ]);
 
   if (code !== 0) {
+    console.error(`[ytdlp] download failed with code=${code}. stderr:\n${stderr}`);
     if (/private|login required|not available|unavailable|does not exist/i.test(stderr)) {
       throw new PrivateOrUnavailableError();
     }
