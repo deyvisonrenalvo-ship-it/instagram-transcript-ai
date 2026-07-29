@@ -26,18 +26,34 @@ async function getAuthArgs(workDir: string): Promise<string[]> {
   return [];
 }
 
+const DOWNLOAD_TIMEOUT_MS = 90_000;
+
 function runProcess(
   cmd: string,
-  args: string[]
-): Promise<{ stdout: string; stderr: string; code: number | null }> {
+  args: string[],
+  timeoutMs: number
+): Promise<{ stdout: string; stderr: string; code: number | null; timedOut: boolean }> {
   return new Promise((resolve, reject) => {
     const child = spawn(cmd, args, { windowsHide: true });
     let stdout = "";
     let stderr = "";
+    let timedOut = false;
+
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill("SIGKILL");
+    }, timeoutMs);
+
     child.stdout.on("data", (d) => (stdout += d.toString()));
     child.stderr.on("data", (d) => (stderr += d.toString()));
-    child.on("error", reject);
-    child.on("close", (code) => resolve({ stdout, stderr, code }));
+    child.on("error", (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      resolve({ stdout, stderr, code, timedOut });
+    });
   });
 }
 
@@ -50,17 +66,32 @@ export async function downloadVideo(url: string, workDir: string): Promise<strin
     `[ytdlp] starting download. authMode=${authArgs[0] ?? "none"} cookiesFile=${cookiesFile ?? "unset"} cookiesFileExists=${cookiesFile ? existsSync(cookiesFile) : "n/a"}`
   );
 
-  const { code, stderr } = await runProcess(PYTHON_CMD, [
-    ...YTDLP_MODULE_ARGS,
-    "--no-playlist",
-    "--no-warnings",
-    ...authArgs,
-    "-f",
-    "mp4/best",
-    "-o",
-    outputTemplate,
-    url,
-  ]);
+  const { code, stderr, timedOut } = await runProcess(
+    PYTHON_CMD,
+    [
+      ...YTDLP_MODULE_ARGS,
+      "--no-playlist",
+      "--no-warnings",
+      "--socket-timeout",
+      "20",
+      "--retries",
+      "2",
+      ...authArgs,
+      "-f",
+      "mp4/best",
+      "-o",
+      outputTemplate,
+      url,
+    ],
+    DOWNLOAD_TIMEOUT_MS
+  );
+
+  if (timedOut) {
+    console.error(`[ytdlp] download timed out after ${DOWNLOAD_TIMEOUT_MS}ms and was killed`);
+    throw new DownloadFailedError(
+      "O download demorou demais e foi cancelado. Tente novamente."
+    );
+  }
 
   if (code !== 0) {
     console.error(`[ytdlp] download failed with code=${code}. stderr:\n${stderr}`);
